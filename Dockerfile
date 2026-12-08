@@ -1,7 +1,7 @@
-﻿FROM node:20-slim
+FROM node:20-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl python3 \
   && rm -rf /var/lib/apt/lists/*
 
 # yt-dlp standalone binary (used for clip discovery + download)
