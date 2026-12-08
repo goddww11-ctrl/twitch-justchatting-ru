@@ -8,6 +8,7 @@ import { downloadClip } from './download.mjs';
 import { processClipForShorts } from './process.mjs';
 import { getAccessToken, uploadThumbnail, uploadVideo } from './youtube.mjs';
 import { describeStateBackend, isUploaded, loadState, markUploaded, saveState } from './state.mjs';
+import { sendTelegramNotification } from './telegram.mjs';
 
 function daysAgoIso(days) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -160,7 +161,29 @@ export async function run(options = {}) {
         processedAsShort: Boolean(processed.processed),
       });
       await saveState(stateFile, state);
-      uploaded.push({ clipId: clip.id, youtubeVideoId: uploadResult.videoId });
+
+      try {
+        const tgText = [
+          '🎬 Новый ролик загружен',
+          '',
+          `${clip.title} | ${clip.broadcasterName}`,
+          uploadResult.url || `https://www.youtube.com/watch?v=${uploadResult.videoId}`,
+        ].join('\n');
+        const tg = await sendTelegramNotification({
+          botToken: env('TELEGRAM_BOT_TOKEN'),
+          chatId: env('TELEGRAM_CHAT_ID'),
+          text: tgText,
+        });
+        if (tg?.skipped) {
+          console.log(` Telegram notification skipped: ${tg.reason}`);
+        } else {
+          console.log(' Telegram notification sent.');
+        }
+      } catch (err) {
+        console.warn(` Telegram notification failed: ${err.message}`);
+      }
+
+      uploaded.push({ clipId: clip.id, youtubeVideoId: uploadResult.videoId, youtubeUrl: uploadResult.url });
     } finally {
       await fs.rm(downloaded.filePath, { force: true });
       if (processed?.outputPath && processed.outputPath !== downloaded.filePath) {
