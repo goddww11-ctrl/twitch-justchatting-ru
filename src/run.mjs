@@ -9,6 +9,7 @@ import { processClipForShorts } from './process.mjs';
 import { getAccessToken, uploadThumbnail, uploadVideo } from './youtube.mjs';
 import { describeStateBackend, isUploaded, loadState, markUploaded, saveState } from './state.mjs';
 import { sendTelegramNotification } from './telegram.mjs';
+import { describeConfigBackend, getRuntimeConfigStatus, loadRuntimeConfig } from './config-store.mjs';
 
 function daysAgoIso(days) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -35,8 +36,10 @@ function resolveSource() {
   };
 }
 
-function parseForceIds() {
-  const raw = env('FORCE_CLIP_IDS', '');
+
+
+function parseForceIds(value = env('FORCE_CLIP_IDS', '')) {
+  const raw = Array.isArray(value) ? value.join(',') : String(value || '');
   return new Set(
     raw
       .split(/[\s,]+/)
@@ -45,18 +48,74 @@ function parseForceIds() {
   );
 }
 
+function pick(...values) {
+  for (const value of values) {
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'string' && value.trim() === '') continue;
+    return value;
+  }
+  return undefined;
+}
+
+async function resolveYoutubeAuth(options = {}) {
+  let stored = { config: {}, exists: false };
+  const cfgStatus = await getRuntimeConfigStatus();
+  if (cfgStatus.configuredEncryption) {
+    try {
+      stored = await loadRuntimeConfig();
+    } catch (err) {
+      console.warn(`[twitch-clips] runtime config read failed: ${err?.message || err}`);
+    }
+  }
+
+  const directAccessToken = pick(options.youtubeAccessToken, env('YOUTUBE_ACCESS_TOKEN'), stored.config.youtubeAccessToken);
+  if (directAccessToken) {
+    return { accessToken: String(directAccessToken).trim(), source: 'access_token' };
+  }
+
+  const refreshToken = pick(options.youtubeRefreshToken, env('YOUTUBE_REFRESH_TOKEN'), stored.config.youtubeRefreshToken);
+  const clientId = pick(options.youtubeClientId, env('YOUTUBE_CLIENT_ID'), stored.config.youtubeClientId);
+  const clientSecret = pick(options.youtubeClientSecret, env('YOUTUBE_CLIENT_SECRET'), stored.config.youtubeClientSecret);
+
+  const missing = [];
+  if (!clientId) missing.push('YOUTUBE_CLIENT_ID');
+  if (!clientSecret) missing.push('YOUTUBE_CLIENT_SECRET');
+  if (!refreshToken) missing.push('YOUTUBE_REFRESH_TOKEN');
+  if (missing.length) {
+    throw new Error(
+      `Missing YouTube auth. Set env, save encrypted runtime config, or pass youtubeAccessToken/youtubeRefreshToken. Missing: ${missing.join(', ')}`
+    );
+  }
+
+  const accessToken = await getAccessToken({
+    clientId: String(clientId),
+    clientSecret: String(clientSecret),
+    refreshToken: String(refreshToken),
+  });
+
+  const source = pick(options.youtubeRefreshToken)
+    ? 'runtime_request_refresh_token'
+    : env('YOUTUBE_REFRESH_TOKEN')
+      ? 'env_refresh_token'
+      : stored.config.youtubeRefreshToken
+        ? 'stored_refresh_token'
+        : 'refresh_token';
+
+  return { accessToken, source };
+}
+
 export async function run(options = {}) {
   loadEnvFile();
 
   const dryRun = options.dryRun ?? process.argv.includes('--dry-run');
-  const lookbackDays = intEnv('LOOKBACK_DAYS', 7);
-  const clipCount = Math.min(Math.max(intEnv('CLIP_COUNT', 5), 1), 100);
-  const stateFile = env('STATE_FILE', './data/state.json');
-  const tmpDir = env('TMP_DIR', path.join(os.tmpdir(), 'twitch-justchatting-ru'));
-  const privacyStatus = env('YOUTUBE_PRIVACY_STATUS', 'private');
-  const titleTemplate = env('YOUTUBE_TITLE_TEMPLATE', '{title} | {broadcaster} #Shorts');
+  const lookbackDays = Number(pick(options.lookbackDays, intEnv('LOOKBACK_DAYS', 7)));
+  const clipCount = Math.min(Math.max(Number(pick(options.clipCount, intEnv('CLIP_COUNT', 5))), 1), 100);
+  const stateFile = String(pick(options.stateFile, env('STATE_FILE', './data/state.json')));
+  const tmpDir = String(pick(options.tmpDir, env('TMP_DIR', path.join(os.tmpdir(), 'twitch-justchatting-ru'))));
+  const privacyStatus = String(pick(options.privacyStatus, env('YOUTUBE_PRIVACY_STATUS', 'private')));
+  const titleTemplate = String(pick(options.titleTemplate, env('YOUTUBE_TITLE_TEMPLATE', '{title} | {broadcaster} #Shorts')));
   const source = resolveSource();
-  const forceIds = parseForceIds();
+  const forceIds = parseForceIds(pick(options.forceClipIds, env('FORCE_CLIP_IDS', '')));
 
   const now = new Date();
   const startedAtIso = daysAgoIso(lookbackDays);
@@ -64,6 +123,7 @@ export async function run(options = {}) {
   console.log(`[twitch-clips] mode: ${dryRun ? 'dry-run' : 'upload'}`);
   console.log(`[twitch-clips] source: ${source.label}`);
   console.log(`[twitch-clips] state: ${describeStateBackend(stateFile)}`);
+  console.log(`[twitch-clips] config: ${describeConfigBackend()}`);
   if (forceIds.size) console.log(`[twitch-clips] force reupload ids: ${[...forceIds].join(', ')}`);
 
   const result = await getTopClips({
@@ -103,11 +163,9 @@ export async function run(options = {}) {
     return { ok: true, found: clips.length, pending: pending.length, uploaded: 0, dryRun, range: result.range };
   }
 
-  const youtubeAccessToken = await getAccessToken({
-    clientId: required('YOUTUBE_CLIENT_ID'),
-    clientSecret: required('YOUTUBE_CLIENT_SECRET'),
-    refreshToken: required('YOUTUBE_REFRESH_TOKEN'),
-  });
+  const auth = await resolveYoutubeAuth(options);
+  const youtubeAccessToken = auth.accessToken;
+  console.log(`[twitch-clips] youtube auth: ok (${auth.source})`);
 
   await fs.mkdir(tmpDir, { recursive: true });
 

@@ -4,5 +4,7 @@
 !.env.example
 data/state.json
 data/tmp/
+data/config.enc.json
+data/*.enc.json
 *.log
 .DS_Store

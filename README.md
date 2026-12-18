@@ -129,3 +129,74 @@ YC_S3_SECRET_ACCESS_KEY=...
    - \TELEGRAM_BOT_TOKEN\`n   - \TELEGRAM_CHAT_ID\`n
 После каждой успешной загрузки контейнер отправит сообщение со ссылкой на YouTube-ролик. Если переменные не заданы, уведомления отключены.
 
+## Encrypted runtime config: готовый алгоритм
+
+Не нужно ничего понимать и вручную собирать формат. Есть три команды.
+
+### 1) Создать ключ шифрования
+
+```powershell
+npm run gen:config-key
+```
+
+Команда сама запишет `CONFIG_ENCRYPTION_KEY` в локальный `.env` и **не выведет其值 в консоль**. Затем скопируй это же значение из `.env` в переменную окружения `CONFIG_ENCRYPTION_KEY` контейнера в Yandex Cloud (в чат не присылай).
+
+### 2) Обновить токен YouTube
+
+```powershell
+npm run auth:youtube
+```
+
+Войди под `@zavoztw1`, при предупреждении «Google hasn't verified this app» → **Advanced → Go to ... (unsafe)**. Выданный `YOUTUBE_REFRESH_TOKEN` вставь в локальный `.env` вместо старого.
+
+### 3) Зашифровать и получить готовый объект
+
+```powershell
+npm run encrypt:config
+```
+
+На выходе будет готовый JSON:
+
+```json
+{
+  "v": 1,
+  "alg": "aes-256-gcm",
+  "salt": "...",
+  "iv": "...",
+  "tag": "...",
+  "data": "...",
+  "updatedAt": "..."
+}
+```
+
+Скопируй этот JSON целиком в объект `twitch-justchatting-ru/config.enc.json` в Object Storage (или в локальный `data/config.enc.json`). Редеплой образа не нужен.
+
+Можно сразу записать в локальный файл:
+
+```powershell
+npm run encrypt:config -- --out=./data/config.enc.json
+```
+
+### Проверка
+
+```powershell
+npm run check:config
+```
+
+Покажет только флаги (`hasRefreshToken: true` и т.д.), сами токены не выводит.
+
+### Переменные контейнера
+
+- `CONFIG_ENCRYPTION_KEY` — тот же пароль, что в локальном `.env`.
+- `YCF_CONFIG_KEY` — ключ объекта в S3 (по умолчанию `twitch-justchatting-ru/config.enc.json`).
+- `CONFIG_FILE` — локальный путь (по умолчанию `./data/config.enc.json`).
+
+### Приоритет токена при запуске
+
+1. env `YOUTUBE_ACCESS_TOKEN`
+2. зашифрованный конфиг (`youtubeAccessToken`)
+3. env `YOUTUBE_REFRESH_TOKEN` или зашифрованный конфиг + client id/secret
+4. OAuth-перевыпуск access token
+
+Если конфиг-объект отсутствует или `CONFIG_ENCRYPTION_KEY` не задан — сервис работает по старой схеме, только через env YouTube-переменные.
+
