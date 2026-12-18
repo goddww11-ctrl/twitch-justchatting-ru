@@ -1,0 +1,76 @@
+﻿name: Run daily
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (no YouTube upload)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 7 * * *" # 10:00 MSK
+
+concurrency:
+  group: twitch-justchatting-ru-daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg ca-certificates curl
+          curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+          chmod a+rx /usr/local/bin/yt-dlp
+          yt-dlp --version
+          ffmpeg -version | head -n 1
+
+      - name: Install npm deps
+        run: npm install --omit=dev
+
+      - name: Run
+        env:
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          TWITCH_SOURCE_MODE: category
+          TWITCH_CATEGORY: Just Chatting
+          TWITCH_LANGUAGE: RU
+          LOOKBACK_DAYS: "7"
+          CLIP_COUNT: "5"
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: public
+          CAPTIONS: "false"
+          MUTE_AUDIO: "false"
+          PROCESS_VIDEO: "true"
+          MAKE_THUMBNAIL: "true"
+          YTDLP_PATH: yt-dlp
+          FFMPEG_PATH: ffmpeg
+          FFPROBE_PATH: ffprobe
+          TMP_DIR: /tmp/twitch-justchatting-ru
+          YCF_STATE_BUCKET: ${{ secrets.YCF_STATE_BUCKET }}
+          YCF_STATE_KEY: twitch-justchatting-ru/state.json
+          YCF_CONFIG_KEY: twitch-justchatting-ru/config.enc.json
+          YC_S3_ENDPOINT: https://storage.yandexcloud.net
+          YC_S3_REGION: ru-central1
+          YC_S3_ACCESS_KEY_ID: ${{ secrets.YC_S3_ACCESS_KEY_ID }}
+          YC_S3_SECRET_ACCESS_KEY: ${{ secrets.YC_S3_SECRET_ACCESS_KEY }}
+          CONFIG_ENCRYPTION_KEY: ${{ secrets.CONFIG_ENCRYPTION_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: node src/run.mjs
