@@ -7,9 +7,11 @@ import { getTopClips } from './twitch.mjs';
 import { downloadClip } from './download.mjs';
 import { processClipForShorts } from './process.mjs';
 import { getAccessToken, uploadThumbnail, uploadVideo } from './youtube.mjs';
-import { describeStateBackend, isUploaded, loadState, markUploaded, saveState } from './state.mjs';
+import { describeStateBackend, loadState, markUploaded, saveState } from './state.mjs';
 import { sendTelegramNotification } from './telegram.mjs';
 import { describeConfigBackend, getRuntimeConfigStatus, loadRuntimeConfig } from './config-store.mjs';
+import { parsePinnedBroadcasters, selectClipsForUpload } from './select-clips.mjs';
+import { DEFAULT_PINNED_MIN_VIEWS, describeSettingsBackend, loadSettings } from './settings.mjs';
 
 function daysAgoIso(days) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -116,6 +118,22 @@ export async function run(options = {}) {
   const titleTemplate = String(pick(options.titleTemplate, env('YOUTUBE_TITLE_TEMPLATE', '{title} | {broadcaster} #Shorts')));
   const source = resolveSource();
   const forceIds = parseForceIds(pick(options.forceClipIds, env('FORCE_CLIP_IDS', '')));
+  const settings = await loadSettings();
+  const pinnedBroadcasters = parsePinnedBroadcasters(pick(
+    options.pinnedBroadcasters,
+    settings.pinnedBroadcasters,
+    env('PINNED_BROADCASTERS', ''),
+    ''
+  ));
+  const pinnedMinViewsRaw = pick(
+    options.pinnedMinViews,
+    settings.pinnedMinViews,
+    env('PINNED_MIN_VIEWS')
+  );
+  const pinnedMinViewsParsed = Number(pinnedMinViewsRaw);
+  const pinnedMinViews = Number.isFinite(pinnedMinViewsParsed) && pinnedMinViewsParsed >= 0
+    ? pinnedMinViewsParsed
+    : DEFAULT_PINNED_MIN_VIEWS;
 
   const now = new Date();
   const startedAtIso = daysAgoIso(lookbackDays);
@@ -124,15 +142,24 @@ export async function run(options = {}) {
   console.log(`[twitch-clips] source: ${source.label}`);
   console.log(`[twitch-clips] state: ${describeStateBackend(stateFile)}`);
   console.log(`[twitch-clips] config: ${describeConfigBackend()}`);
+  console.log(`[twitch-clips] settings: ${describeSettingsBackend()}${settings.exists ? '' : ' (not found, using env/defaults)'}`);
   if (forceIds.size) console.log(`[twitch-clips] force reupload ids: ${[...forceIds].join(', ')}`);
+  console.log(
+    `[twitch-clips] pinned: ${pinnedBroadcasters.size
+      ? `${[...pinnedBroadcasters].join(', ')} (min views > ${pinnedMinViews})`
+      : 'none'}`
+  );
 
+  const scanFirst = source.mode === 'category'
+    ? Math.min(100, Math.max(clipCount, intEnv('SCAN_CLIPS_LIMIT', 100)))
+    : clipCount;
   const result = await getTopClips({
     broadcasterLogin: source.broadcasterLogin,
     categoryName: source.categoryName,
     language: source.language,
     startedAt: new Date(startedAtIso),
     endedAt: now,
-    first: clipCount,
+    first: scanFirst,
     lookbackDays,
   });
   const clips = result.clips || [];
@@ -143,19 +170,32 @@ export async function run(options = {}) {
     return { ok: true, found: 0, uploaded: 0, dryRun, range: result.range };
   }
 
-  console.log(`Found ${clips.length} clips (top by views):`);
-  for (const [i, clip] of clips.entries()) {
-    console.log(` ${i + 1}. [${clip.viewCount} views] ${clip.title} - ${clip.broadcasterName} (${clip.creatorName}) - ${clip.url}`);
-  }
-
   const state = await loadState(stateFile);
-  const pending = clips.filter((clip) => forceIds.has(String(clip.id)) || !isUploaded(state, clip.id));
+  const selection = selectClipsForUpload(clips, {
+    clipCount,
+    pinnedBroadcasters,
+    pinnedMinViews,
+    uploadedIds: new Set(Object.keys(state.uploads || {})),
+    forceIds,
+  });
+  const pending = selection.clips;
+  console.log(
+    `[twitch-clips] selected ${pending.length} (pinned: ${selection.pinnedCount}, pinned candidates: ${selection.pinnedAvailable})`
+  );
+
   if (pending.length === 0) {
-    console.log('Nothing new to upload (all clips already in state).');
+    console.log('Nothing new to upload (all candidates already in state).');
     return { ok: true, found: clips.length, uploaded: 0, dryRun, skipped: clips.length, range: result.range };
   }
 
-  console.log(`New clips to upload: ${pending.length}`);
+  console.log('Selected clips for upload:');
+  for (const [i, clip] of pending.entries()) {
+    const login = String(clip.broadcasterLogin || '').toLowerCase();
+    const pinnedMark = pinnedBroadcasters.has(login) && (Number(clip.viewCount) || 0) > pinnedMinViews
+      ? ' [PINNED]'
+      : '';
+    console.log(` ${i + 1}.${pinnedMark} [${clip.viewCount} views] ${clip.title} - ${clip.broadcasterName} (${clip.creatorName}) - ${clip.url}`);
+  }
   if (dryRun) {
     for (const clip of pending) {
       console.log(` DRY RUN: would download, process as Short, upload ${clip.id} (${clip.title})`);

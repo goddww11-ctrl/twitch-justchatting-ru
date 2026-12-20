@@ -12,6 +12,8 @@
     "encrypt:config": "node scripts/encrypt-config.mjs",
     "rotate:token": "node scripts/rotate-token.mjs",
     "check:config": "node scripts/check-config.mjs",
+    "settings:check": "node scripts/settings.mjs check",
+    "settings:init": "node scripts/settings.mjs init",
     "zip": "node scripts/make-zip.mjs"
   },
   "engines": {
