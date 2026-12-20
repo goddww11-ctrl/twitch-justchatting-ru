@@ -177,6 +177,22 @@ npm run encrypt:config
 npm run encrypt:config -- --out=./data/config.enc.json
 ```
 
+### Ротация токена одной командой
+
+Когда refresh token протух:
+
+```powershell
+npm run rotate:token
+```
+
+Команда сама:
+1. откроет OAuth-страницу и дождётся подтверждения;
+2. запишет новый `YOUTUBE_REFRESH_TOKEN` в локальный `.env`;
+3. зашифрует конфиг текущим `CONFIG_ENCRYPTION_KEY`;
+4. загрузит его в S3 (`YCF_CONFIG_KEY`) либо запишет в `CONFIG_FILE`, если S3 не настроен.
+
+После этого можно сразу перезапускать workflow — редеплой не нужен.
+
 ### Проверка
 
 ```powershell
