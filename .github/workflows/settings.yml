@@ -1,0 +1,45 @@
+name: Set pinned settings
+
+on:
+  workflow_dispatch:
+    inputs:
+      entries:
+        description: "Стримеры и пороги: login:minViews через пробел (например: aslanshukasha:1000 buster:3000)"
+        required: true
+        default: "aslanshukasha:1000"
+
+concurrency:
+  group: twitch-justchatting-ru-settings
+  cancel-in-progress: false
+
+jobs:
+  set-settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install npm deps
+        run: npm install --omit=dev
+
+      - name: Save settings to S3
+        env:
+          ENTRIES: ${{ inputs.entries }}
+          YCF_STATE_BUCKET: ${{ secrets.YCF_STATE_BUCKET || 'zavoztw-twitch-state' }}
+          YCF_SETTINGS_KEY: twitch-justchatting-ru/settings.json
+          YC_S3_ENDPOINT: https://storage.yandexcloud.net
+          YC_S3_REGION: ru-central1
+          YC_S3_ACCESS_KEY_ID: ${{ secrets.YC_S3_ACCESS_KEY_ID }}
+          YC_S3_SECRET_ACCESS_KEY: ${{ secrets.YC_S3_SECRET_ACCESS_KEY }}
+        run: |
+          node scripts/settings.mjs set $ENTRIES
+          node scripts/settings.mjs check
