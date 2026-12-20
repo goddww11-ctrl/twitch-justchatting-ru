@@ -14,6 +14,7 @@
     "check:config": "node scripts/check-config.mjs",
     "settings:check": "node scripts/settings.mjs check",
     "settings:init": "node scripts/settings.mjs init",
+    "settings:set": "node scripts/settings.mjs set",
     "zip": "node scripts/make-zip.mjs"
   },
   "engines": {

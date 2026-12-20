@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { parsePinnedBroadcasters } from './select-clips.mjs';
+import { parsePinnedThresholds } from './select-clips.mjs';
 
 export const DEFAULT_PINNED_MIN_VIEWS = 2000;
 
@@ -58,15 +58,26 @@ function pickRaw(input, keys) {
 export function normalizeSettings(input = {}) {
   const result = {};
 
-  const broadcastersRaw = pickRaw(input, ['pinnedBroadcasters', 'pinned_broadcasters', 'pinnedStreamers', 'pinned_streamers']);
-  if (broadcastersRaw !== undefined) {
-    result.pinnedBroadcasters = [...parsePinnedBroadcasters(broadcastersRaw)];
-  }
-
   const minViewsRaw = pickRaw(input, ['pinnedMinViews', 'pinned_min_views', 'minPinnedViews']);
+  let globalMinViews = DEFAULT_PINNED_MIN_VIEWS;
   if (minViewsRaw !== undefined && minViewsRaw !== '') {
     const n = Number(minViewsRaw);
-    if (Number.isFinite(n) && n >= 0) result.pinnedMinViews = n;
+    if (Number.isFinite(n) && n >= 0) {
+      globalMinViews = n;
+      result.pinnedMinViews = n;
+    }
+  }
+
+  const broadcastersRaw = pickRaw(input, [
+    'pinnedBroadcasters',
+    'pinned_broadcasters',
+    'pinnedStreamers',
+    'pinned_streamers',
+    'pinned',
+  ]);
+  if (broadcastersRaw !== undefined) {
+    const thresholds = parsePinnedThresholds(broadcastersRaw, globalMinViews);
+    result.pinnedBroadcasters = [...thresholds].map(([login, minViews]) => ({ login, minViews }));
   }
 
   return result;

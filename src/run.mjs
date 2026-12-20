@@ -10,7 +10,7 @@ import { getAccessToken, uploadThumbnail, uploadVideo } from './youtube.mjs';
 import { describeStateBackend, loadState, markUploaded, saveState } from './state.mjs';
 import { sendTelegramNotification } from './telegram.mjs';
 import { describeConfigBackend, getRuntimeConfigStatus, loadRuntimeConfig } from './config-store.mjs';
-import { parsePinnedBroadcasters, selectClipsForUpload } from './select-clips.mjs';
+import { parsePinnedThresholds, selectClipsForUpload } from './select-clips.mjs';
 import { DEFAULT_PINNED_MIN_VIEWS, describeSettingsBackend, loadSettings } from './settings.mjs';
 
 function daysAgoIso(days) {
@@ -119,12 +119,6 @@ export async function run(options = {}) {
   const source = resolveSource();
   const forceIds = parseForceIds(pick(options.forceClipIds, env('FORCE_CLIP_IDS', '')));
   const settings = await loadSettings();
-  const pinnedBroadcasters = parsePinnedBroadcasters(pick(
-    options.pinnedBroadcasters,
-    settings.pinnedBroadcasters,
-    env('PINNED_BROADCASTERS', ''),
-    ''
-  ));
   const pinnedMinViewsRaw = pick(
     options.pinnedMinViews,
     settings.pinnedMinViews,
@@ -134,6 +128,12 @@ export async function run(options = {}) {
   const pinnedMinViews = Number.isFinite(pinnedMinViewsParsed) && pinnedMinViewsParsed >= 0
     ? pinnedMinViewsParsed
     : DEFAULT_PINNED_MIN_VIEWS;
+  const pinnedSource = pick(
+    options.pinnedBroadcasters,
+    settings.exists && settings.pinnedBroadcasters !== undefined ? settings.pinnedBroadcasters : undefined,
+    env('PINNED_BROADCASTERS', '')
+  );
+  const pinnedThresholds = parsePinnedThresholds(pinnedSource, pinnedMinViews);
 
   const now = new Date();
   const startedAtIso = daysAgoIso(lookbackDays);
@@ -145,8 +145,8 @@ export async function run(options = {}) {
   console.log(`[twitch-clips] settings: ${describeSettingsBackend()}${settings.exists ? '' : ' (not found, using env/defaults)'}`);
   if (forceIds.size) console.log(`[twitch-clips] force reupload ids: ${[...forceIds].join(', ')}`);
   console.log(
-    `[twitch-clips] pinned: ${pinnedBroadcasters.size
-      ? `${[...pinnedBroadcasters].join(', ')} (min views > ${pinnedMinViews})`
+    `[twitch-clips] pinned: ${pinnedThresholds.size
+      ? [...pinnedThresholds].map(([login, min]) => `${login}>${min}`).join(', ')
       : 'none'}`
   );
 
@@ -173,7 +173,7 @@ export async function run(options = {}) {
   const state = await loadState(stateFile);
   const selection = selectClipsForUpload(clips, {
     clipCount,
-    pinnedBroadcasters,
+    pinnedBroadcasters: pinnedThresholds,
     pinnedMinViews,
     uploadedIds: new Set(Object.keys(state.uploads || {})),
     forceIds,
@@ -191,8 +191,9 @@ export async function run(options = {}) {
   console.log('Selected clips for upload:');
   for (const [i, clip] of pending.entries()) {
     const login = String(clip.broadcasterLogin || '').toLowerCase();
-    const pinnedMark = pinnedBroadcasters.has(login) && (Number(clip.viewCount) || 0) > pinnedMinViews
-      ? ' [PINNED]'
+    const pinnedThreshold = pinnedThresholds.get(login);
+    const pinnedMark = pinnedThreshold !== undefined && (Number(clip.viewCount) || 0) > pinnedThreshold
+      ? ` [PINNED >${pinnedThreshold}]`
       : '';
     console.log(` ${i + 1}.${pinnedMark} [${clip.viewCount} views] ${clip.title} - ${clip.broadcasterName} (${clip.creatorName}) - ${clip.url}`);
   }

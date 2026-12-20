@@ -41,17 +41,25 @@ npm run start          # скачать/обработать/загрузить
 
 `s3://<YCF_STATE_BUCKET>/twitch-justchatting-ru/settings.json` (ключ меняется через `YCF_SETTINGS_KEY`)
 
-Пример:
+Пример (`pinnedBroadcasters` — у каждого стримера свой порог):
 
 ```json
 {
-  "pinnedBroadcasters": ["buster", "gensyxa"],
+  "pinnedBroadcasters": [
+    { "login": "buster", "minViews": 3000 },
+    { "login": "gensyxa", "minViews": 2000 },
+    { "login": "aslanshukasha", "minViews": 1500 }
+  ],
   "pinnedMinViews": 2000
 }
 ```
 
-- `pinnedBroadcasters` — логины Twitch (можно массивом или строкой через запятую/пробел; принимаются ссылки вида `https://twitch.tv/<login>`).
-- `pinnedMinViews` — порог просмотров, по умолчанию `2000` (берутся клипы строго больше порога).
+- `pinnedBroadcasters` — список стримеров и их порогов. Понимает и упрощённые формы:
+  - массив строк `["buster", "gensyxa"]` — всем порог `pinnedMinViews`;
+  - объект `{ "buster": 3000, "gensyxa": 2500 }`;
+  - строку `"buster:3000,gensyxa:2500"` (без `:порог` — берётся `pinnedMinViews`).
+- `minViews` у стримера — сколько минимум просмотров нужно его клипу за период (строго больше порога).
+- `pinnedMinViews` — запасной порог по умолчанию для стримеров без своего порога, по умолчанию `2000`.
 - Файла нет или поле не задано — берутся `PINNED_BROADCASTERS` / `PINNED_MIN_VIEWS` из env, затем значения по умолчанию.
 - Если файл настроек есть, он **главнее** env-переменных и переменных GitHub Actions (не задавайте `PINNED_*` в репозитории, чтобы не путаться).
 - Локальный режим (без S3): `SETTINGS_FILE` (по умолчанию `./data/settings.json`).
@@ -59,12 +67,13 @@ npm run start          # скачать/обработать/загрузить
 Команды:
 
 ```powershell
-npm run settings:check              # проверить, что сервис видит в бакете
-npm run settings:init               # создать settings.json с пустым списком и порогом 2000 (если ещё нет)
-npm run settings:init -- buster gensyxa   # создать сразу со списком стримеров
+npm run settings:check                         # проверить, что сервис видит в бакете
+npm run settings:init                          # создать settings.json (если ещё нет)
+npm run settings:init -- buster:3000 gensyxa:2000   # создать сразу со списком и порогами
+npm run settings:set -- buster:3000 gensyxa:2000    # перезаписать файл настроек
 ```
 
-Логика выбора: сначала проверяются клипы закреплённых стримеров за `LOOKBACK_DAYS` (по умолчанию 7 дней). Если у них есть клипы с просмотрами больше `pinnedMinViews`, они выбираются к загрузке первыми (по убыванию просмотров). Оставшиеся места до `CLIP_COUNT` добираются из общего топа категории. Уже загруженные клипы из state пропускаются.
+Логика выбора: сначала проверяются клипы закреплённых стримеров за `LOOKBACK_DAYS` (по умолчанию 7 дней). Если у стримера есть клипы с просмотрами больше его порога, они выбираются к загрузке первыми (по убыванию просмотров). Оставшиеся места до `CLIP_COUNT` добираются из общего топа категории. Уже загруженные клипы из state пропускаются.
 
 ## Деплой в Yandex Cloud: Serverless Container + Timer (раз в день)
 
