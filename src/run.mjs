@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env, intEnv, loadEnvFile, required } from './env.mjs';
-import { getTopClips } from './twitch.mjs';
+import { getBroadcasterTopClips, getTopClips } from './twitch.mjs';
 import { downloadClip } from './download.mjs';
 import { processClipForShorts } from './process.mjs';
 import { getAccessToken, uploadThumbnail, uploadVideo } from './youtube.mjs';
@@ -162,8 +162,40 @@ export async function run(options = {}) {
     first: scanFirst,
     lookbackDays,
   });
-  const clips = result.clips || [];
-  console.log(`[twitch-clips] scanned ${result.scanned || 0} clips (range=${result.range || 'n/a'})`);
+  const clips = [...(result.clips || [])];
+  const seenClipIds = new Set(clips.map((clip) => String(clip.id)));
+
+  if (pinnedThresholds.size) {
+    const pinnedFirst = Math.min(100, Math.max(clipCount, intEnv('PINNED_SCAN_LIMIT', 100)));
+    for (const [login, threshold] of pinnedThresholds) {
+      try {
+        const pinnedResult = await getBroadcasterTopClips({
+          broadcasterLogin: login,
+          startedAt: new Date(startedAtIso),
+          endedAt: now,
+          first: pinnedFirst,
+          lookbackDays,
+        });
+        const found = pinnedResult.clips || [];
+        let added = 0;
+        for (const clip of found) {
+          const id = String(clip.id);
+          if (seenClipIds.has(id)) continue;
+          seenClipIds.add(id);
+          clips.push(clip);
+          added++;
+        }
+        const above = found.filter((clip) => (Number(clip.viewCount) || 0) > threshold).length;
+        console.log(
+          `[twitch-clips] pinned ${login}: scanned ${pinnedResult.scanned || 0}, in period ${found.length}, >${threshold}: ${above}, added ${added}`
+        );
+      } catch (err) {
+        console.warn(`[twitch-clips] pinned ${login}: fetch failed: ${err?.message || err}`);
+      }
+    }
+  } else {
+    console.log(`[twitch-clips] scanned ${result.scanned || 0} clips (range=${result.range || 'n/a'})`);
+  }
 
   if (clips.length === 0) {
     console.log('No clips found for this period.');

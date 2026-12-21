@@ -167,7 +167,7 @@ async function getCategoryTopClips({ categoryName, language, first = 5, lookback
   return { clips, range: period.toLowerCase(), scanned: clips.length, source: `category:${categoryName}` };
 }
 
-async function getBroadcasterTopClips({ broadcasterLogin, startedAt, endedAt, first = 5, lookbackDays = 30 }) {
+export async function getBroadcasterTopClips({ broadcasterLogin, startedAt, endedAt, first = 5, lookbackDays = 30 }) {
   if (!broadcasterLogin) {
     throw new Error('Set TWITCH_BROADCASTER_LOGIN (public channel login, e.g. shroud)');
   }
